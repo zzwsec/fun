@@ -7,19 +7,19 @@
 在仓库根目录执行：
 
 ```shell
-docker build -t zzwsec/openresty:1.31.1.1 openresty/static
+docker build -t zzwsec/openresty:1.31.9.1 openresty/static
 ```
 
 主要构建参数：
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
-| `ALPINE_IMAGE` | `alpine:3.24.1` | 构建阶段和运行阶段的 Alpine 基础镜像 |
-| `RESTY_VERSION` | `1.31.1.1` | OpenResty 源码版本 |
-| `RESTY_OPENSSL_VERSION` | `3.5.7` | OpenSSL 源码版本 |
+| `ALPINE_IMAGE` | `alpine:3.25.0` | 构建阶段和运行阶段的 Alpine 基础镜像 |
+| `RESTY_VERSION` | `1.31.9.1` | OpenResty 源码版本 |
+| `RESTY_OPENSSL_VERSION` | `3.5.8` | OpenSSL 源码版本 |
 | `RESTY_OPENSSL_PATCH_VERSION` | `3.5.5` | OpenResty OpenSSL 补丁版本 |
 | `RESTY_OPENSSL_URL_BASE` | OpenSSL GitHub Release 地址 | OpenSSL 源码下载地址前缀 |
-| `RESTY_PCRE_VERSION` | `10.47` | PCRE2 源码版本 |
+| `RESTY_PCRE_VERSION` | `10.49` | PCRE2 源码版本 |
 | `RESTY_USER` | `openresty` | worker 进程使用的系统账号名称 |
 | `RESTY_UID` | `101` | `openresty` 系统账号 UID |
 | `RESTY_GID` | `101` | `openresty` 系统组 GID |
@@ -47,7 +47,7 @@ docker build -t zzwsec/openresty:1.31.1.1 openresty/static
 ```shell
 docker build \
     --build-arg RESTY_J=8 \
-    --tag zzwsec/openresty:1.31.1.1 \
+    --tag zzwsec/openresty:1.31.9.1 \
     openresty/static
 ```
 

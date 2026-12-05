@@ -1,15 +1,17 @@
 # syntax=docker/dockerfile:1
 
-ARG ALPINE_IMAGE="alpine:3.24.1"
-ARG RESTY_VERSION="1.31.1.1"
-ARG RESTY_OPENSSL_VERSION="3.5.7"
+ARG ALPINE_IMAGE="alpine:3.25.0"
+ARG RESTY_VERSION="1.31.9.1"
+ARG RESTY_OPENSSL_VERSION="3.5.8"
 ARG RESTY_OPENSSL_PATCH_VERSION="3.5.5"
-ARG RESTY_PCRE_VERSION="10.47"
+ARG RESTY_PCRE_VERSION="10.49"
 ARG RESTY_USER="openresty"
 ARG RESTY_UID="101"
 ARG RESTY_GID="101"
 
 FROM ${ALPINE_IMAGE} AS builder
+
+SHELL ["/bin/sh", "-eo", "pipefail", "-c"]
 
 ARG RESTY_VERSION
 ARG RESTY_OPENSSL_VERSION
@@ -88,6 +90,7 @@ ARG RESTY_CONFIG_OPTIONS="\
     --without-poll_module \
     --with-http_addition_module \
     --with-http_auth_request_module \
+    --with-http_geoip_module \
     --with-http_gunzip_module \
     --with-http_gzip_static_module \
     --with-http_random_index_module \
@@ -99,6 +102,7 @@ ARG RESTY_CONFIG_OPTIONS="\
     --with-http_sub_module \
     --with-http_v2_module \
     --with-http_v3_module \
+    --with-stream_geoip_module \
     --with-stream_realip_module \
     --with-stream_ssl_module \
     --with-stream_ssl_preread_module \
@@ -146,19 +150,19 @@ ENV DOCKER_OPENRESTY_SOURCE_DIR="/usr/src/docker-openresty" \
     RUSTFLAGS="-Ctarget-feature=-crt-static"
 
 RUN apk add --no-cache binutils build-base cargo clang clang-dev \
-    cmake coreutils curl git linux-headers make perl-dev pkgconf \
+    cmake coreutils curl git libmaxminddb-dev linux-headers make perl-dev pkgconf \
     readline-dev zlib-dev zstd-dev zstd-static
 
 WORKDIR /usr/src
 RUN curl -fsSL "${RESTY_OPENSSL_URL_BASE}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" | tar xzf - -C /usr/src \
-    && curl -fsSL "https://raw.githubusercontent.com/openresty/openresty/master/patches/openssl-${RESTY_OPENSSL_PATCH_VERSION}-sess_set_get_cb_yield.patch" | patch -d "${OPENSSL_SOURCE_DIR}" -p1 \
     && curl -fsSL "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${RESTY_PCRE_VERSION}/pcre2-${RESTY_PCRE_VERSION}.tar.gz" | tar xzf - -C /usr/src \
     && curl -fsSL "https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz" | tar xzf - -C /usr/src \
     && git clone --depth=1 --branch "${RESTY_VERSION}-0" "${DOCKER_OPENRESTY_REPO}" "${DOCKER_OPENRESTY_SOURCE_DIR}" \
     && git clone --depth=1 --recurse-submodules --shallow-submodules --jobs="$(nproc)" "${NGX_BROTLI_REPO}" "${OPENRESTY_SOURCE_DIR}/ngx_brotli" \
-    && curl -fsSL https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/debian/latest/debian/patches/0001-Fix-Vary-header.patch | patch -d "${OPENRESTY_SOURCE_DIR}/ngx_brotli" -p1 \
     && git clone --depth=1 "${NGX_ZSTD_REPO}" "${OPENRESTY_SOURCE_DIR}/ngx_zstd" \
-    && git clone --depth=1 "${NGX_ACME_REPO}" "${OPENRESTY_SOURCE_DIR}/ngx_http_acme_module"
+    && git clone --depth=1 "${NGX_ACME_REPO}" "${OPENRESTY_SOURCE_DIR}/ngx_http_acme_module" \
+    && curl -fsSL "https://raw.githubusercontent.com/openresty/openresty/master/patches/openssl-${RESTY_OPENSSL_PATCH_VERSION}-sess_set_get_cb_yield.patch" | patch -d "${OPENSSL_SOURCE_DIR}" -p1 \
+    && curl -fsSL "https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/debian/latest/debian/patches/0001-Fix-Vary-header.patch" | patch -d "${OPENRESTY_SOURCE_DIR}/ngx_brotli" -p1
 
 # https://github.com/google/ngx_brotli#statically-compiled
 WORKDIR ${OPENRESTY_SOURCE_DIR}
@@ -245,31 +249,17 @@ RUN rm -rf \
     && find /usr/lib/openresty/luajit -type f -perm -u+x -exec strip --strip-unneeded '{}' \; \
     && strip --strip-unneeded /usr/sbin/openresty
 
-RUN mkdir -p \
-        /tmp/export/etc/openresty/conf.d \
-        /tmp/export/usr/bin \
-        /tmp/export/usr/lib \
-        /tmp/export/usr/sbin \
-        /tmp/export/usr/share/openresty \
-        /tmp/export/var/cache/openresty \
-        /tmp/export/var/log/openresty \
-        /tmp/export/run/openresty \
-    && mv /usr/lib/openresty /tmp/export/usr/lib/ \
-    && mv /usr/sbin/openresty /tmp/export/usr/sbin/ \
-    && mv /etc/openresty/* /tmp/export/etc/openresty/ \
-    && mv /tmp/export/usr/lib/openresty/nginx/html /tmp/export/usr/share/openresty/ \
+RUN mkdir -p /etc/openresty/conf.d /usr/share/openresty \
+    && mv /usr/lib/openresty/nginx/html /usr/share/openresty/ \
     && rm -rf \
-        /tmp/export/usr/lib/openresty/bin \
-        /tmp/export/usr/lib/openresty/nginx \
-        /tmp/export/usr/lib/openresty/pod \
-        /tmp/export/usr/lib/openresty/resty.index \
+        /usr/lib/openresty/bin \
+        /usr/lib/openresty/nginx \
+        /usr/lib/openresty/pod \
+        /usr/lib/openresty/resty.index \
     && rm -f \
-        /tmp/export/etc/openresty/*.default \
-        /tmp/export/etc/openresty/koi-* \
-        /tmp/export/etc/openresty/win-utf \
-    && ln -s ../sbin/openresty /tmp/export/usr/bin/openresty \
-    && ln -s ../lib/openresty/openssl3/bin/openssl /tmp/export/usr/bin/openssl \
-    && ln -s openresty /tmp/export/usr/sbin/nginx \
+        /etc/openresty/*.default \
+        /etc/openresty/koi-* \
+        /etc/openresty/win-utf \
     && sed \
         -e "s|#user  nobody;|user ${RESTY_USER};|g" \
         -e 's|/usr/local/openresty/nginx/conf/nginx.conf|/etc/openresty/nginx.conf|g' \
@@ -280,12 +270,12 @@ RUN mkdir -p \
         -e 's|/var/run/openresty/nginx-uwsgi|/var/cache/openresty/uwsgi_temp|g' \
         -e 's|/var/run/openresty/nginx-scgi|/var/cache/openresty/scgi_temp|g' \
         "${DOCKER_OPENRESTY_SOURCE_DIR}/nginx.conf" \
-        > /tmp/export/etc/openresty/nginx.conf \
+        > /etc/openresty/nginx.conf \
     && sed \
         -e 's|/etc/nginx|/etc/openresty|g' \
         -e 's|/usr/local/openresty/nginx/html|/usr/share/openresty/html|g' \
         "${DOCKER_OPENRESTY_SOURCE_DIR}/nginx.vh.default.conf" \
-        > /tmp/export/etc/openresty/conf.d/default.conf
+        > /etc/openresty/conf.d/default.conf
 
 FROM ${ALPINE_IMAGE}
 
@@ -305,10 +295,14 @@ ENV RESTY_VERSION="${RESTY_VERSION}" \
     LUA_PATH="/usr/lib/openresty/site/lualib/?.lua;/usr/lib/openresty/site/lualib/?/init.lua;/usr/lib/openresty/lualib/?.lua;/usr/lib/openresty/lualib/?/init.lua;/usr/lib/openresty/luajit/share/luajit-2.1/?.lua;/usr/lib/openresty/luajit/share/lua/5.1/?.lua;/usr/lib/openresty/luajit/share/lua/5.1/?/init.lua" \
     LUA_CPATH="/usr/lib/openresty/site/lualib/?.so;/usr/lib/openresty/lualib/?.so;/usr/lib/openresty/luajit/lib/lua/5.1/?.so"
 
-COPY --from=builder /tmp/export/ /
+COPY --from=builder /etc/openresty/ /etc/openresty/
+COPY --from=builder /usr/lib/openresty/ /usr/lib/openresty/
+COPY --from=builder /usr/sbin/openresty /usr/sbin/openresty
+COPY --from=builder /usr/share/openresty/ /usr/share/openresty/
 
 # apk-tools in the Alpine base image already depends on ca-certificates-bundle and zlib.
-RUN apk add --no-cache libgcc tzdata \
+RUN apk add --no-cache libgcc libmaxminddb-libs tzdata \
+    && mkdir -p /usr/lib/openresty/modules /var/cache/openresty /var/log/openresty /run/openresty \
     && addgroup -S -g "${RESTY_GID}" "${RESTY_USER}" \
     && adduser -S -D -H \
         -u "${RESTY_UID}" \
@@ -316,10 +310,14 @@ RUN apk add --no-cache libgcc tzdata \
         -s /sbin/nologin \
         -G "${RESTY_USER}" \
         "${RESTY_USER}" \
+    && ln -sf ../sbin/openresty /usr/bin/openresty \
+    && ln -sf ../lib/openresty/openssl3/bin/openssl /usr/bin/openssl \
+    && ln -sf openresty /usr/sbin/nginx \
     && ln -sf /dev/stdout /var/log/openresty/access.log \
-    && ln -sf /dev/stderr /var/log/openresty/error.log
+    && ln -sf /dev/stderr /var/log/openresty/error.log \
+    && openresty -t
 
-EXPOSE 80
+EXPOSE 80/tcp 443/tcp 443/udp
 # https://github.com/openresty/docker-openresty/blob/master/README.md#tips--pitfalls
 STOPSIGNAL SIGQUIT
 CMD ["openresty", "-g", "daemon off;"]

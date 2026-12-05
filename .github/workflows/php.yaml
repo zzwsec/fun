@@ -1,132 +1,148 @@
-name: PHP container build
+name: PHP 8.5 container build
 
 on:
+  schedule:
+    - cron: "00 21 * * *"
   push:
     branches: [main]
     paths:
       - php/8.5/**
       - .github/workflows/php.yaml
+      - .github/workflows/_docker-multiarch.yaml
   workflow_dispatch:
     inputs:
       php_version:
-        description: PHP version to build (leave blank to use the Dockerfile default)
+        description: Specific PHP 8.5.x version to build (leave blank to resolve latest 8.5.x)
         type: string
         required: false
-  workflow_call:
-    inputs:
-      php_version:
-        description: PHP version to build (leave blank to use the Dockerfile default)
-        type: string
+      force_build:
+        description: Build even when the Docker Hub image is current
+        type: boolean
         required: false
-    secrets:
-      DOCKERHUB_TOKEN:
-        required: true
+        default: false
 
 env:
-  IMAGE: docker.io/${{ vars.DOCKERHUB_USERNAME }}/php
-  PHP_CONTEXT: php/8.5
+  IMAGE_NAME: php
+  PHP_MINOR: "8.5"
 
 permissions:
   contents: read
 
 concurrency:
-  group: php-container-build
+  group: php-8.5-container-build
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Build PHP (${{ matrix.arch }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - { os: ubuntu-26.04, arch: amd64 }
-          - { os: ubuntu-26.04-arm, arch: arm64 }
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v4
-        with:
-          registry: docker.io
-          username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build and push by digest
-        id: build
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ env.PHP_CONTEXT }}
-          platforms: linux/${{ matrix.arch }}
-          build-args: ${{ inputs.php_version && format('PHP_VERSION={0}', inputs.php_version) || '' }}
-          cache-from: type=gha,scope=php-8.5-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=php-8.5-${{ matrix.arch }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-
-      - name: Export digest
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          mkdir -p /tmp/php-digests
-          printf '%s\n' "${DIGEST:?Missing image digest}" > "/tmp/php-digests/${ARCH}"
-
-      - name: Upload digest
-        uses: actions/upload-artifact@v7
-        with:
-          name: php-digest-${{ matrix.arch }}
-          path: /tmp/php-digests/
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1
-
-  merge:
-    name: Publish PHP multi-platform image
+  check:
+    name: Check PHP 8.5 version
     runs-on: ubuntu-26.04
-    needs: build
+    outputs:
+      php_version: ${{ steps.target.outputs.version }}
+      should_build: ${{ steps.versions.outputs.should_build }}
+
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Login to Docker Hub
-        uses: docker/login-action@v4
-        with:
-          registry: docker.io
-          username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Download digests
-        uses: actions/download-artifact@v8
-        with:
-          path: /tmp/php-digests
-          pattern: php-digest-*
-          merge-multiple: true
-
-      - name: Publish multi-platform image
+      - name: Resolve target PHP 8.5 version
+        id: target
         shell: bash
         env:
-          PHP_VERSION: ${{ inputs.php_version }}
+          INPUT_PHP_VERSION: ${{ inputs.php_version || '' }}
         run: |
           set -euo pipefail
-          version="${PHP_VERSION:-$(sed -n 's/^ARG PHP_VERSION=//p' "${PHP_CONTEXT}/Dockerfile" | head -n 1)}"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Invalid PHP version: '${version}' (expected X.Y.Z)" >&2
+          if [[ -n "${INPUT_PHP_VERSION}" ]]; then
+            if [[ ! "${INPUT_PHP_VERSION}" =~ ^8\.5\.[0-9]+$ ]]; then
+              echo "Invalid PHP 8.5 version: '${INPUT_PHP_VERSION}' (expected 8.5.Z)" >&2
+              exit 1
+            fi
+            target_version="${INPUT_PHP_VERSION}"
+          else
+            target_version="$(
+              curl -fsSL --retry 3 "https://www.php.net/releases/index.php?json&version=8&max=100" \
+                | jq -r 'keys[]' \
+                | grep -P '^8\.5\.\d+$' \
+                | sort -Vu | tail -n 1 || true
+            )"
+            if [[ -z "${target_version}" ]]; then
+              echo "Unable to determine the latest PHP 8.5 version from php.net" >&2
+              exit 1
+            fi
+          fi
+          echo "version=${target_version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Compare with Docker Hub tags
+        id: versions
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          INPUT_PHP_VERSION: ${{ inputs.php_version || '' }}
+          FORCE_BUILD: ${{ inputs.force_build || false }}
+          TARGET_VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${DOCKERHUB_USERNAME}" ]]; then
+            echo "Repository variable DOCKERHUB_USERNAME is required" >&2
             exit 1
           fi
-          docker buildx imagetools create \
-            -t "${IMAGE}:latest" \
-            -t "${IMAGE}:${version%.*}" \
-            -t "${IMAGE}:${version}" \
-            "${IMAGE}@$(cat /tmp/php-digests/amd64)" \
-            "${IMAGE}@$(cat /tmp/php-digests/arm64)"
-          docker buildx imagetools inspect "${IMAGE}:${version}"
+
+          tags_file="${RUNNER_TEMP}/php-dockerhub-tags"
+          : > "${tags_file}"
+          next_url="https://hub.docker.com/v2/repositories/${DOCKERHUB_USERNAME}/${IMAGE_NAME}/tags?page_size=100"
+          while [[ -n "${next_url}" ]]; do
+            http_code="$(curl -sSL --retry 3 -o "${RUNNER_TEMP}/page.json" -w '%{http_code}' "${next_url}")"
+            if [[ "${http_code}" == "404" ]]; then
+              break
+            elif [[ "${http_code}" != "200" ]]; then
+              echo "Docker Hub API returned HTTP ${http_code}" >&2
+              exit 1
+            fi
+            jq -r '.results[].name' "${RUNNER_TEMP}/page.json" >> "${tags_file}"
+            next_url="$(jq -r '.next // empty' "${RUNNER_TEMP}/page.json")"
+          done
+
+          current_version="$(grep -P '^8\.5\.\d+$' "${tags_file}" | sort -Vu | tail -n 1 || true)"
+          current_version="${current_version:-0.0.0}"
+
+          should_build=false
+          if [[ "${FORCE_BUILD}" == "true" || -n "${INPUT_PHP_VERSION}" ]]; then
+            should_build=true
+          elif [[ "$(printf '%s\n%s\n' "${current_version}" "${TARGET_VERSION}" | sort -V | tail -n 1)" != "${current_version}" ]]; then
+            should_build=true
+          fi
+
+          {
+            echo "current_version=${current_version}"
+            echo "should_build=${should_build}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Write job summary
+        shell: bash
+        env:
+          CURRENT_VERSION: ${{ steps.versions.outputs.current_version }}
+          TARGET_VERSION: ${{ steps.target.outputs.version }}
+          SHOULD_BUILD: ${{ steps.versions.outputs.should_build }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### PHP ${PHP_MINOR} version check"
+            echo
+            echo "| Track | Current | Target | Build |"
+            echo "| --- | --- | --- | --- |"
+            echo "| php:${PHP_MINOR} | ${CURRENT_VERSION} | ${TARGET_VERSION} | ${SHOULD_BUILD} |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  build:
+    name: Build PHP ${{ needs.check.outputs.php_version }}
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    uses: ./.github/workflows/_docker-multiarch.yaml
+    with:
+      image_name: php
+      context: php/8.5
+      build_args: |
+        PHP_VERSION=${{ needs.check.outputs.php_version }}
+      tags: |
+        latest
+        8.5
+        ${{ needs.check.outputs.php_version }}
+      artifact_prefix: php-8.5-digests
+      cache_scope: php-8.5
+    secrets: inherit

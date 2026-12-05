@@ -6,7 +6,7 @@
 # 首次使用时创建并切换到支持多平台的 builder
 # docker buildx create --name multiarch --driver docker-container --use --bootstrap
 
-NGINX_VERSION=1.31.9
+NGINX_VERSION=1.31.10
 
 docker buildx build --platform linux/amd64,linux/arm64 --target static \
     --build-arg NGINX_VERSION="$NGINX_VERSION" \

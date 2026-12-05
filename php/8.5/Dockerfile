@@ -1,9 +1,11 @@
 # syntax=docker/dockerfile:1
 
-ARG ALPINE_VERSION=3.24
+ARG ALPINE_VERSION=3.25
 ARG PHP_INI_DIR=/usr/local/etc/php
 
 FROM alpine:${ALPINE_VERSION} AS builder
+
+SHELL ["/bin/sh", "-euxo", "pipefail", "-c"]
 
 ARG PHP_INI_DIR
 ARG PHP_VERSION=8.5.13
@@ -13,8 +15,7 @@ ARG PHP_URL="https://www.php.net/distributions/php-${PHP_VERSION}.tar.xz"
 # Install build toolchain and extension development headers, then fetch PHP source.
 # Remove musl's iconv.h so PHP links against GNU libiconv (full encoding/translit support).
 WORKDIR /usr/src/php
-RUN set -eux -o pipefail \
-    && apk add --no-cache \
+RUN apk add --no-cache \
         autoconf \
         argon2-dev \
         bzip2-dev \
@@ -56,8 +57,7 @@ RUN set -eux -o pipefail \
 
 # Compile PHP with hardening flags scoped only to the main PHP build.
 # Explicit --prefix=/usr/local prevents "NONE/" paths in php-fpm.conf.default.
-RUN set -eux -o pipefail \
-    && export \
+RUN export \
         CFLAGS="-fstack-protector-strong -fpic -fpie -O2 -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64" \
         CPPFLAGS="-fstack-protector-strong -fpic -fpie -O2 -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64" \
         LDFLAGS="-Wl,-O1 -Wl,-z,relro,-z,now -pie" \
@@ -113,8 +113,7 @@ RUN set -eux -o pipefail \
 
 # Compile phpredis as a shared module using PIC/RELRO flags
 WORKDIR /usr/src/phpredis
-RUN set -eux -o pipefail \
-    && curl -fsSL "https://codeload.github.com/phpredis/phpredis/tar.gz/refs/tags/${PHPREDIS_VERSION}" \
+RUN curl -fsSL "https://codeload.github.com/phpredis/phpredis/tar.gz/refs/tags/${PHPREDIS_VERSION}" \
         | tar -xzf - --strip-components=1 \
     && export \
         CFLAGS="-fstack-protector-strong -fpic -O2" \
@@ -126,8 +125,7 @@ RUN set -eux -o pipefail \
     && make install
 
 # Prune build-only files from /usr/local, strip ELF binaries/extensions, and install production php.ini.
-RUN set -eux -o pipefail \
-    && rm -rf \
+RUN rm -rf \
         /usr/local/bin/php-config \
         /usr/local/bin/phpize \
         /usr/local/include/php \
@@ -147,8 +145,6 @@ WORKDIR /usr/local/etc
 
 # Generate FPM entrypoint, FPM pool configs, and modular PHP INI files.
 RUN <<'EOF'
-set -eux
-
 # Inline FPM-specific entrypoint (avoids fetching unpinned scripts from GitHub master).
 cat <<'INNER_EOF' > /usr/local/bin/docker-php-entrypoint
 #!/bin/sh

@@ -1,10 +1,12 @@
 # syntax=docker/dockerfile:1
 
-ARG ALPINE_IMAGE="alpine:3.24"
+ARG ALPINE_IMAGE="alpine:3.25"
 
 FROM ${ALPINE_IMAGE} AS builder
 
-ARG NGINX_VERSION="1.31.9"
+SHELL ["/bin/sh", "-eo", "pipefail", "-c"]
+
+ARG NGINX_VERSION="1.31.10"
 
 ENV NGINX_SOURCE_DIR="/usr/src/nginx-${NGINX_VERSION}" \
     DOCKER_NGINX_ENTRYPOINT_DIR="/usr/src/docker-nginx/entrypoint" \
@@ -34,7 +36,7 @@ RUN curl -fsSL https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/
         -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_SHARED_LIBS=OFF \
         -DBROTLI_DISABLE_TESTS=ON \
-        -DCMAKE_C_FLAGS="-Ofast -flto -funroll-loops -ffunction-sections -fdata-sections" \
+        -DCMAKE_C_FLAGS="-O3 -flto -funroll-loops -ffunction-sections -fdata-sections" \
     && cmake --build out \
         --config Release \
         --target brotlienc \
@@ -116,5 +118,5 @@ CMD ["nginx", "-g", "daemon off;"]
 
 FROM static AS dynamic
 
-RUN apk add --no-cache libgd libxml2
+RUN apk add --no-cache libgd libxml2 libxslt
 COPY --from=builder /usr/lib/nginx/modules/*.so /usr/lib/nginx/modules/

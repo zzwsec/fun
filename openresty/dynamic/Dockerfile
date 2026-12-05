@@ -2,25 +2,25 @@
 
 # Dynamic modules layered on the OpenResty base image.
 
-ARG ALPINE_IMAGE="alpine:3.24.1"
+ARG ALPINE_IMAGE="alpine:3.25.0"
 ARG OPENRESTY_IMAGE="openresty"
-ARG RESTY_VERSION="1.31.1.1"
-ARG RESTY_OPENSSL_VERSION="3.5.7"
-ARG RESTY_PCRE_VERSION="10.47"
+ARG RESTY_VERSION="1.31.9.1"
+ARG RESTY_OPENSSL_VERSION="3.5.8"
+ARG RESTY_PCRE_VERSION="10.49"
 
 FROM ${ALPINE_IMAGE} AS modules-builder
+
+SHELL ["/bin/sh", "-eo", "pipefail", "-c"]
 
 ARG RESTY_VERSION
 ARG RESTY_OPENSSL_VERSION
 ARG RESTY_PCRE_VERSION
 ARG RESTY_J=""
 
-ARG GEOIP2_REPO="https://github.com/leev/ngx_http_geoip2_module.git"
-ARG GEOIP2_REF="3.4"
 ARG OTEL_REPO="https://github.com/nginx/nginx-otel.git"
 ARG OTEL_REF="v0.1.2"
 ARG CACHE_PURGE_REPO="https://github.com/nginx-modules/ngx_cache_purge.git"
-ARG CACHE_PURGE_REF="3.0.2"
+ARG CACHE_PURGE_REF="4.0.2"
 ARG FANCYINDEX_REPO="https://github.com/aperezdc/ngx-fancyindex.git"
 ARG FANCYINDEX_REF="v0.6.0"
 
@@ -47,6 +47,7 @@ ARG RESTY_CONFIG_OPTIONS="\
     --without-poll_module \
     --with-http_addition_module \
     --with-http_auth_request_module \
+    --with-http_geoip_module \
     --with-http_gunzip_module \
     --with-http_gzip_static_module \
     --with-http_random_index_module \
@@ -59,6 +60,7 @@ ARG RESTY_CONFIG_OPTIONS="\
     --with-http_v2_module \
     --with-http_v3_module \
     --with-stream \
+    --with-stream_geoip_module \
     --with-stream_realip_module \
     --with-stream_ssl_module \
     --with-stream_ssl_preread_module \
@@ -107,7 +109,6 @@ RUN curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${R
     && [ -n "${nginx_source_dir}" ] \
     && [ "$(printf '%s\n' "${nginx_source_dir}" | wc -l)" -eq 1 ] \
     && ln -s "${nginx_source_dir}" "${NGINX_SOURCE_DIR}" \
-    && git clone --depth=1 --branch "${GEOIP2_REF}" "${GEOIP2_REPO}" /usr/src/ngx_http_geoip2_module \
     && git clone --depth=1 --branch "${OTEL_REF}" "${OTEL_REPO}" /usr/src/nginx-otel \
     && git clone --depth=1 --branch "${CACHE_PURGE_REF}" "${CACHE_PURGE_REPO}" /usr/src/ngx_cache_purge \
     && git clone --depth=1 --branch "${FANCYINDEX_REF}" "${FANCYINDEX_REPO}" /usr/src/ngx-fancyindex
@@ -143,7 +144,6 @@ RUN MODULE_BUILD_JOBS="${RESTY_J:-$(nproc)}" \
         ${_RESTY_CONFIG_DEPS} \
         ${RESTY_CONFIG_OPTIONS} \
         ${RESTY_PCRE_OPTIONS} \
-        --add-dynamic-module=/usr/src/ngx_http_geoip2_module \
         --add-dynamic-module=/usr/src/ngx_cache_purge \
         --add-dynamic-module=/usr/src/ngx-fancyindex \
     && make -j"${MODULE_BUILD_JOBS}" modules
@@ -176,6 +176,6 @@ FROM ${OPENRESTY_IMAGE}:${RESTY_VERSION}
 
 COPY --from=modules-builder /usr/lib/openresty/modules/ /usr/lib/openresty/modules/
 
-# zlib and libgcc are already provided by the static base image.
-# Install only the additional shared libraries required by GeoIP2 and OpenTelemetry.
-RUN apk add --no-cache c-ares libmaxminddb-libs libstdc++
+# zlib, libgcc, and libmaxminddb-libs are already provided by the static base image.
+# Install only the additional shared libraries required by OpenTelemetry.
+RUN apk add --no-cache c-ares libstdc++

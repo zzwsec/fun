@@ -1,13 +1,15 @@
 # syntax=docker/dockerfile:1
 
-ARG ALPINE_IMAGE="alpine:3.24"
+ARG ALPINE_IMAGE="alpine:3.25"
 
 FROM ${ALPINE_IMAGE} AS builder
 
-ARG CORE_RULESET_VERSION="4.30.0"
+SHELL ["/bin/sh", "-eo", "pipefail", "-c"]
+
+ARG CORE_RULESET_VERSION="4.31.0"
 ARG MODSECURITY_NGINX_VERSION="1.0.4"
 ARG MODSECURITY_VERSION="3.0.17"
-ARG NGINX_VERSION="1.31.9"
+ARG NGINX_VERSION="1.31.10"
 ARG WORDPRESS_RULE_EXCLUSIONS_VERSION="1.2.0"
 
 ENV CORE_RULESET_SOURCE_DIR="/usr/src/coreruleset" \
@@ -30,8 +32,8 @@ RUN curl -fsSL "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar 
     && git clone --depth=1 --branch "v${MODSECURITY_VERSION}" --recurse-submodules --shallow-submodules https://github.com/owasp-modsecurity/ModSecurity.git \
     && git clone --depth=1 --branch "v${MODSECURITY_NGINX_VERSION}" https://github.com/owasp-modsecurity/ModSecurity-nginx.git "${NGINX_SOURCE_DIR}/ngx_modsecurity" \
     && git clone --depth=1 --branch "v${WORDPRESS_RULE_EXCLUSIONS_VERSION}" https://github.com/coreruleset/wordpress-rule-exclusions-plugin.git \
-    && git clone --depth=1 https://github.com/nginx/docker-nginx.git \
     && git clone --depth=1 --branch "${NGINX_VERSION}-1" https://github.com/nginx/pkg-oss.git \
+    && git clone --depth=1 https://github.com/nginx/docker-nginx.git \
     && git clone --depth=1 https://github.com/openresty/headers-more-nginx-module.git "${NGINX_SOURCE_DIR}/ngx_headers_more" \
     && git clone --depth=1 https://github.com/tokers/zstd-nginx-module.git "${NGINX_SOURCE_DIR}/ngx_zstd" \
     && git clone --depth=1 https://github.com/nginx/nginx-acme.git "${NGINX_SOURCE_DIR}/ngx_http_acme_module" \
@@ -44,7 +46,7 @@ RUN curl -fsSL https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/
         -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_SHARED_LIBS=OFF \
         -DBROTLI_DISABLE_TESTS=ON \
-        -DCMAKE_C_FLAGS="-Ofast -flto -funroll-loops -ffunction-sections -fdata-sections" \
+        -DCMAKE_C_FLAGS="-O3 -flto -funroll-loops -ffunction-sections -fdata-sections" \
     && cmake --build out \
         --config Release \
         --target brotlienc \
@@ -123,7 +125,7 @@ RUN sed -i \
     --with-http_stub_status_module --with-http_sub_module --with-http_v2_module --with-http_v3_module \
     --with-stream --with-stream_geoip_module --with-stream_realip_module \
     --with-stream_ssl_module --with-stream_ssl_preread_module \
-    --with-cc-opt='-Os -fstack-clash-protection -Wformat -Werror=format-security -fno-plt -g' \
+    --with-cc-opt='-Os -fstack-clash-protection -Wformat -Werror=format-security -fno-plt' \
     --with-ld-opt="-shared-libgcc \
         -Wl,--as-needed,-O1,--sort-common,-z,pack-relative-relocs \
         -Wl,--exclude-libs,libbrotlicommon.a:libbrotlienc.a:libmaxminddb.a:libpcre2-8.a:libz.a:libzstd.a \
@@ -161,7 +163,8 @@ RUN set -x \
     && adduser -S -D -H -u 101 -h /var/cache/nginx -s /sbin/nologin -G nginx -g nginx nginx \
     && ln -sf /usr/lib/nginx/modules /etc/nginx/modules \
     && ln -sf /dev/stdout /var/log/nginx/access.log \
-    && ln -sf /dev/stderr /var/log/nginx/error.log
+    && ln -sf /dev/stderr /var/log/nginx/error.log \
+    && nginx -t
 
 EXPOSE 80/tcp 443/tcp 443/udp
 STOPSIGNAL SIGQUIT

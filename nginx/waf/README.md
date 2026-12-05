@@ -10,11 +10,11 @@
 
 | 组件 | 默认版本 | 用途 |
 |---|---:|---|
-| Alpine | 3.24 | 构建及运行时基础镜像 |
-| NGINX | 1.31.9 | Web 服务器和反向代理 |
+| Alpine | 3.25 | 构建及运行时基础镜像 |
+| NGINX | 1.31.10 | Web 服务器和反向代理 |
 | ModSecurity | 3.0.17 | WAF 引擎 |
 | ModSecurity-nginx | 1.0.4 | NGINX 与 ModSecurity 的连接器 |
-| OWASP CRS | 4.30.0 | 通用 Web 攻击检测规则 |
+| OWASP CRS | 4.31.0 | 通用 Web 攻击检测规则 |
 | WordPress Rule Exclusions | 1.2.0 | 降低 WordPress 常见请求的误报 |
 
 ## 构建
@@ -23,7 +23,7 @@
 
 ```shell
 docker build \
-    --tag zzwsec/nginx:1.31.9-waf \
+    --tag zzwsec/nginx:1.31.10-waf \
     nginx/waf
 ```
 
@@ -31,11 +31,11 @@ docker build \
 
 | 参数 | 默认值 | 说明 |
 |---|---|---|
-| `ALPINE_IMAGE` | `alpine:3.24` | 构建阶段和运行阶段的基础镜像 |
-| `NGINX_VERSION` | `1.31.9` | NGINX 源码版本 |
+| `ALPINE_IMAGE` | `alpine:3.25` | 构建阶段和运行阶段的基础镜像 |
+| `NGINX_VERSION` | `1.31.10` | NGINX 源码版本 |
 | `MODSECURITY_VERSION` | `3.0.17` | ModSecurity 源码版本 |
 | `MODSECURITY_NGINX_VERSION` | `1.0.4` | ModSecurity-nginx 版本 |
-| `CORE_RULESET_VERSION` | `4.30.0` | OWASP CRS 版本 |
+| `CORE_RULESET_VERSION` | `4.31.0` | OWASP CRS 版本 |
 | `WORDPRESS_RULE_EXCLUSIONS_VERSION` | `1.2.0` | WordPress 排除插件版本 |
 
 ## 启用 WAF
@@ -74,7 +74,7 @@ docker run --rm \
     --name nginx-waf \
     --publish 8080:80 \
     --mount type=bind,src="$PWD/default.conf",dst=/etc/nginx/conf.d/default.conf,readonly \
-    zzwsec/nginx:1.31.9-waf
+    zzwsec/nginx:1.31.10-waf
 ```
 
 示例中的 `app:8080` 表示后端容器的服务名和端口。通过该名称访问时，NGINX 和后端容器需要位于同一个 Docker 网络。
@@ -84,7 +84,7 @@ docker run --rm \
 ```shell
 docker run --rm \
     --mount type=bind,src="$PWD/default.conf",dst=/etc/nginx/conf.d/default.conf,readonly \
-    zzwsec/nginx:1.31.9-waf nginx -t
+    zzwsec/nginx:1.31.10-waf nginx -t
 ```
 
 ## WAF 文件布局
@@ -135,7 +135,7 @@ CRS 默认的入站和出站异常阈值分别为 `5` 和 `4`。CRS 中 critical
 `DetectionOnly` 模式执行规则检测和日志动作，但不执行规则中的阻断动作。先从镜像复制 `modsecurity.conf`：
 
 ```shell
-docker run --rm zzwsec/nginx:1.31.9-waf \
+docker run --rm zzwsec/nginx:1.31.10-waf \
     cat /etc/nginx/modsec/modsecurity.conf > modsecurity.conf
 ```
 
@@ -160,7 +160,7 @@ docker run --rm \
     --mount type=bind,src="$PWD/default.conf",dst=/etc/nginx/conf.d/default.conf,readonly \
     --mount type=bind,src="$PWD/modsecurity.conf",dst=/etc/nginx/modsec/modsecurity.conf,readonly \
     --mount type=bind,src="$PWD/anomaly-threshold-config.conf",dst=/etc/nginx/modsec/plugins/anomaly-threshold-config.conf,readonly \
-    zzwsec/nginx:1.31.9-waf
+    zzwsec/nginx:1.31.10-waf
 ```
 
 规则命中信息包含规则 ID、匹配变量和请求信息，可作为编写规则排除项的依据。
@@ -185,17 +185,16 @@ outbound_anomaly_score_threshold=4
 
 ## 请求体和上传限制
 
-请求体大小可能同时受以下参数限制：
+NGINX 先检查 `client_max_body_size`，超过上限时返回 `413`。该指令默认是 1 MiB，可在 `http`、`server` 或 `location` 中设置。前面的示例设为 `50m`，因此超过 50 MiB 的请求会由 NGINX 先拦截。
 
-| 层级 | 常用参数 |
-|---|---|
-| NGINX | `client_max_body_size` |
-| ModSecurity | `SecRequestBodyLimit`、`SecRequestBodyNoFilesLimit` |
-| PHP | `upload_max_filesize`、`post_max_size` |
+请求通过 NGINX 的大小检查后，如果启用了 ModSecurity 阻断模式（`SecRuleEngine On`）并使用 `SecRequestBodyLimitAction Reject`，还会检查以下两项限制。
 
-如果 NGINX 没有显式设置 `client_max_body_size`，其默认值为 1 MiB。超过该值的请求由 NGINX 返回 413，不会进入后续的 ModSecurity 请求体大小检查。PHP 请求还会受到 `upload_max_filesize` 和 `post_max_size` 限制。
+| 参数 | 超限条件 | 响应码 |
+|---|---|---:|
+| `SecRequestBodyLimit` | 总请求体超过 50 MiB，包含上传文件 | `403` |
+| `SecRequestBodyNoFilesLimit` | 请求体扣除上传文件后超过 512 KiB | `400` |
 
-`client_max_body_size` 可配置在 `http`、`server` 或 `location` 上下文。`SecRequestBodyLimit` 统计完整请求体，`SecRequestBodyNoFilesLimit` 统计扣除上传文件后的请求体数据。在当前 `SecRuleEngine On` 和 `SecRequestBodyLimitAction Reject` 配置下，超过相应限制的请求会被返回 413；`DetectionOnly` 模式会将请求体限制动作切换为部分处理。
+`DetectionOnly` 模式下，ModSecurity 只处理请求体在限额以内的部分。请求转发到 PHP 后，仍受 `upload_max_filesize` 和 `post_max_size` 限制。
 
 ## WordPress 排除插件
 
