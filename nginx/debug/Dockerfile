@@ -4,21 +4,20 @@ ARG ALPINE_IMAGE="alpine:3.25"
 
 FROM ${ALPINE_IMAGE}
 
-ARG NGINX_VERSION="1.31.10"
+ARG NGINX_VERSION="1.31.11"
 
+WORKDIR /usr/src/nginx
 RUN set -eux -o pipefail \
-    && NGINX_SOURCE_DIR="/usr/src/nginx-${NGINX_VERSION}" \
     && DOCKER_NGINX_ENTRYPOINT_DIR="/usr/src/docker-nginx/entrypoint" \
     && PKG_OSS_ALPINE_CONFIG_DIR="/usr/src/pkg-oss/alpine/alpine" \
     && apk add --no-cache gettext-envsubst tzdata \
     && apk add --no-cache --virtual .build-deps \
         build-base curl git libmaxminddb-dev libmaxminddb-static linux-headers \
         openssl-dev pcre2-dev pcre2-static zlib-dev zlib-static \
-    && mkdir -p /usr/src \
-    && curl -fsSL "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar xz --no-same-owner -C /usr/src \
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar xz --no-same-owner --strip-components=1 \
     && git clone --depth=1 https://github.com/nginx/docker-nginx.git /usr/src/docker-nginx \
     && git clone --depth=1 --branch "${NGINX_VERSION}-1" https://github.com/nginx/pkg-oss.git /usr/src/pkg-oss \
-    && cd "${NGINX_SOURCE_DIR}" \
     && ./configure \
         --prefix=/etc/nginx \
         --sbin-path=/usr/sbin/nginx \
@@ -76,6 +75,7 @@ RUN set -eux -o pipefail \
     && nginx -V \
     && nginx -t
 
+WORKDIR /
 EXPOSE 80/tcp 443/tcp 443/udp
 STOPSIGNAL SIGQUIT
 ENTRYPOINT ["/docker-entrypoint.sh"]

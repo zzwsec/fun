@@ -154,15 +154,20 @@ RUN apk add --no-cache binutils build-base cargo clang clang-dev \
     readline-dev zlib-dev zstd-dev zstd-static
 
 WORKDIR /usr/src
-RUN curl -fsSL "${RESTY_OPENSSL_URL_BASE}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" | tar xzf - -C /usr/src \
-    && curl -fsSL "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${RESTY_PCRE_VERSION}/pcre2-${RESTY_PCRE_VERSION}.tar.gz" | tar xzf - -C /usr/src \
-    && curl -fsSL "https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz" | tar xzf - -C /usr/src \
+RUN curl -fsSL --connect-timeout 10 -Y 1024 \
+    "${RESTY_OPENSSL_URL_BASE}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" | tar -xz --no-same-owner \
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${RESTY_PCRE_VERSION}/pcre2-${RESTY_PCRE_VERSION}.tar.gz" | tar -xz --no-same-owner \
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz" | tar -xz --no-same-owner \
     && git clone --depth=1 --branch "${RESTY_VERSION}-0" "${DOCKER_OPENRESTY_REPO}" "${DOCKER_OPENRESTY_SOURCE_DIR}" \
     && git clone --depth=1 --recurse-submodules --shallow-submodules --jobs="$(nproc)" "${NGX_BROTLI_REPO}" "${OPENRESTY_SOURCE_DIR}/ngx_brotli" \
     && git clone --depth=1 "${NGX_ZSTD_REPO}" "${OPENRESTY_SOURCE_DIR}/ngx_zstd" \
     && git clone --depth=1 "${NGX_ACME_REPO}" "${OPENRESTY_SOURCE_DIR}/ngx_http_acme_module" \
-    && curl -fsSL "https://raw.githubusercontent.com/openresty/openresty/master/patches/openssl-${RESTY_OPENSSL_PATCH_VERSION}-sess_set_get_cb_yield.patch" | patch -d "${OPENSSL_SOURCE_DIR}" -p1 \
-    && curl -fsSL "https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/debian/latest/debian/patches/0001-Fix-Vary-header.patch" | patch -d "${OPENRESTY_SOURCE_DIR}/ngx_brotli" -p1
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://raw.githubusercontent.com/openresty/openresty/master/patches/openssl-${RESTY_OPENSSL_PATCH_VERSION}-sess_set_get_cb_yield.patch" | patch -d "${OPENSSL_SOURCE_DIR}" -p1 \
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/debian/latest/debian/patches/0001-Fix-Vary-header.patch" | patch -d "${OPENRESTY_SOURCE_DIR}/ngx_brotli" -p1
 
 # https://github.com/google/ngx_brotli#statically-compiled
 WORKDIR ${OPENRESTY_SOURCE_DIR}

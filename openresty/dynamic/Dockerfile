@@ -1,9 +1,7 @@
 # syntax=docker/dockerfile:1
 
-# Dynamic modules layered on the OpenResty base image.
-
 ARG ALPINE_IMAGE="alpine:3.25.0"
-ARG OPENRESTY_IMAGE="openresty"
+ARG OPENRESTY_IMAGE="zzwsec/openresty"
 ARG RESTY_VERSION="1.31.9.1"
 ARG RESTY_OPENSSL_VERSION="3.5.8"
 ARG RESTY_PCRE_VERSION="10.49"
@@ -24,8 +22,7 @@ ARG CACHE_PURGE_REF="4.0.2"
 ARG FANCYINDEX_REPO="https://github.com/aperezdc/ngx-fancyindex.git"
 ARG FANCYINDEX_REF="v0.6.0"
 
-# Keep the NGINX core feature set aligned with the static image.
-# Unlike OpenResty's top-level configure, NGINX's configure does not enable stream automatically.
+# Match the static build. NGINX needs --with-stream explicitly.
 ARG RESTY_CONFIG_OPTIONS="\
     --prefix=/usr/lib/openresty/nginx \
     --sbin-path=/usr/sbin/openresty \
@@ -100,22 +97,19 @@ RUN apk add --no-cache build-base c-ares-dev cmake curl git \
     libmaxminddb-dev linux-headers perl-dev zlib-dev
 
 WORKDIR /usr/src
-# OpenResty bundles exactly one NGINX source tree. Use a stable link so its
-# version does not need to be derived from RESTY_VERSION or passed separately.
-RUN curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${RESTY_OPENSSL_VERSION}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" | tar xzf - -C /usr/src \
-    && curl -fsSL "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${RESTY_PCRE_VERSION}/pcre2-${RESTY_PCRE_VERSION}.tar.gz" | tar xzf - -C /usr/src \
-    && curl -fsSL "https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz" | tar xzf - -C /usr/src \
-    && nginx_source_dir="$(find "${OPENRESTY_SOURCE_DIR}/bundle" -maxdepth 1 -type d -name 'nginx-*')" \
-    && [ -n "${nginx_source_dir}" ] \
-    && [ "$(printf '%s\n' "${nginx_source_dir}" | wc -l)" -eq 1 ] \
-    && ln -s "${nginx_source_dir}" "${NGINX_SOURCE_DIR}" \
+# Use the NGINX sources bundled with OpenResty.
+RUN curl -fsSL --connect-timeout 10 -Y 1024 \
+    "https://github.com/openssl/openssl/releases/download/openssl-${RESTY_OPENSSL_VERSION}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" | tar -xz --no-same-owner \
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${RESTY_PCRE_VERSION}/pcre2-${RESTY_PCRE_VERSION}.tar.gz" | tar -xz --no-same-owner \
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz" | tar -xz --no-same-owner \
+    && ln -s "${OPENRESTY_SOURCE_DIR}"/bundle/nginx-* "${NGINX_SOURCE_DIR}" \
     && git clone --depth=1 --branch "${OTEL_REF}" "${OTEL_REPO}" /usr/src/nginx-otel \
     && git clone --depth=1 --branch "${CACHE_PURGE_REF}" "${CACHE_PURGE_REPO}" /usr/src/ngx_cache_purge \
     && git clone --depth=1 --branch "${FANCYINDEX_REF}" "${FANCYINDEX_REPO}" /usr/src/ngx-fancyindex
 
-# ngx_otel_module.so uses OpenSSL through its gRPC/OTLP dependencies, so the
-# modules builder must compile the same private OpenSSL version as the static image.
-# PCRE2 is also kept aligned with the static image for the NGINX module build.
+# Link gRPC against the same private OpenSSL as the runtime.
 WORKDIR ${OPENSSL_SOURCE_DIR}
 RUN MODULE_BUILD_JOBS="${RESTY_J:-$(nproc)}" \
     && ./config \
@@ -176,6 +170,4 @@ FROM ${OPENRESTY_IMAGE}:${RESTY_VERSION}
 
 COPY --from=modules-builder /usr/lib/openresty/modules/ /usr/lib/openresty/modules/
 
-# zlib, libgcc, and libmaxminddb-libs are already provided by the static base image.
-# Install only the additional shared libraries required by OpenTelemetry.
 RUN apk add --no-cache c-ares libstdc++

@@ -9,7 +9,7 @@ SHELL ["/bin/sh", "-eo", "pipefail", "-c"]
 ARG CORE_RULESET_VERSION="4.31.0"
 ARG MODSECURITY_NGINX_VERSION="1.0.4"
 ARG MODSECURITY_VERSION="3.0.17"
-ARG NGINX_VERSION="1.31.10"
+ARG NGINX_VERSION="1.31.11"
 ARG WORDPRESS_RULE_EXCLUSIONS_VERSION="1.2.0"
 
 ENV CORE_RULESET_SOURCE_DIR="/usr/src/coreruleset" \
@@ -27,7 +27,8 @@ RUN apk add --no-cache \
     openssl-dev pcre2-dev pcre2-static pkgconfig yajl-dev zlib-dev zlib-static zstd-dev zstd-static
 
 WORKDIR /usr/src
-RUN curl -fsSL "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar xz --no-same-owner -C /usr/src \
+RUN curl -fsSL --connect-timeout 10 -Y 1024 \
+    "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar xz --no-same-owner -C /usr/src \
     && git clone --depth=1 --branch "v${CORE_RULESET_VERSION}" https://github.com/coreruleset/coreruleset.git \
     && git clone --depth=1 --branch "v${MODSECURITY_VERSION}" --recurse-submodules --shallow-submodules https://github.com/owasp-modsecurity/ModSecurity.git \
     && git clone --depth=1 --branch "v${MODSECURITY_NGINX_VERSION}" https://github.com/owasp-modsecurity/ModSecurity-nginx.git "${NGINX_SOURCE_DIR}/ngx_modsecurity" \
@@ -40,7 +41,8 @@ RUN curl -fsSL "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar 
     && git clone --depth=1 --recurse-submodules --shallow-submodules --jobs="$(nproc)" https://github.com/google/ngx_brotli.git "${NGINX_SOURCE_DIR}/ngx_brotli"
 
 WORKDIR ${NGINX_SOURCE_DIR}/ngx_brotli/deps/brotli
-RUN curl -fsSL https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/debian/latest/debian/patches/0001-Fix-Vary-header.patch | \
+RUN curl -fsSL --connect-timeout 10 -Y 1024 \
+    https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/debian/latest/debian/patches/0001-Fix-Vary-header.patch | \
         patch -d "${NGINX_SOURCE_DIR}/ngx_brotli" -p1 \
     && cmake -S . -B out \
         -DCMAKE_BUILD_TYPE=Release \

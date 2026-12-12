@@ -6,7 +6,7 @@ FROM ${ALPINE_IMAGE} AS builder
 
 SHELL ["/bin/sh", "-eo", "pipefail", "-c"]
 
-ARG NGINX_VERSION="1.31.10"
+ARG NGINX_VERSION="1.31.11"
 
 ENV NGINX_SOURCE_DIR="/usr/src/nginx-${NGINX_VERSION}" \
     DOCKER_NGINX_ENTRYPOINT_DIR="/usr/src/docker-nginx/entrypoint" \
@@ -20,7 +20,8 @@ RUN apk add --no-cache \
     zlib-dev zlib-static zstd-dev zstd-static
 
 WORKDIR /usr/src
-RUN curl -fsSL "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar xz --no-same-owner -C /usr/src \
+RUN curl -fsSL --connect-timeout 10 -Y 1024 \
+    "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar xz --no-same-owner -C /usr/src \
     && git clone --depth=1 https://github.com/nginx/docker-nginx.git \
     && git clone --depth=1 https://github.com/openresty/headers-more-nginx-module.git "${NGINX_SOURCE_DIR}/ngx_headers_more" \
     && git clone --depth=1 https://github.com/tokers/zstd-nginx-module.git "${NGINX_SOURCE_DIR}/ngx_zstd" \
@@ -30,7 +31,8 @@ RUN curl -fsSL "https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz" | tar 
     && git clone --depth=1 --branch "${NGINX_VERSION}-1" https://github.com/nginx/pkg-oss.git
 
 WORKDIR ${NGINX_SOURCE_DIR}/ngx_brotli/deps/brotli
-RUN curl -fsSL https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/debian/latest/debian/patches/0001-Fix-Vary-header.patch | \
+RUN curl -fsSL --connect-timeout 10 -Y 1024 \
+    https://salsa.debian.org/nginx-team/libnginx-mod-http-brotli/raw/debian/latest/debian/patches/0001-Fix-Vary-header.patch | \
         patch -d "${NGINX_SOURCE_DIR}/ngx_brotli" -p1 \
     && cmake -S . -B out \
         -DCMAKE_BUILD_TYPE=Release \

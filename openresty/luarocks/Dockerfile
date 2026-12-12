@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG OPENRESTY_IMAGE="openresty"
+ARG OPENRESTY_IMAGE="zzwsec/openresty"
 ARG RESTY_VERSION="1.31.9.1"
 ARG RESTY_OPENSSL_VERSION="3.5.8"
 ARG RESTY_OPENSSL_PATCH_VERSION="3.5.5"
@@ -16,7 +16,6 @@ ARG RESTY_OPENSSL_PATCH_VERSION
 ARG RESTY_LUAROCKS_VERSION
 ARG RESTY_J=""
 
-# Keep luaossl aligned with the private OpenSSL used by the static image.
 ARG RESTY_OPENSSL_URL_BASE="https://github.com/openssl/openssl/releases/download/openssl-${RESTY_OPENSSL_VERSION}"
 ARG RESTY_OPENSSL_BUILD_OPTIONS="\
     enable-camellia \
@@ -41,15 +40,18 @@ RUN apk add --no-cache build-base curl git linux-headers \
     mariadb-connector-c-dev perl pkgconf unzip wget zlib-dev
 
 WORKDIR /usr/src
-RUN curl -fsSL "${RESTY_OPENSSL_URL_BASE}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" | tar xzf - -C /usr/src \
-    && curl -fsSL "https://raw.githubusercontent.com/openresty/openresty/master/patches/openssl-${RESTY_OPENSSL_PATCH_VERSION}-sess_set_get_cb_yield.patch" | patch -d "${OPENSSL_SOURCE_DIR}" -p1 \
-    && curl -fsSL "https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz" | tar xzf - -C /usr/src \
-    && curl -fsSL "https://luarocks.org/releases/luarocks-${RESTY_LUAROCKS_VERSION}.tar.gz" | tar xzf - -C /usr/src \
+RUN curl -fsSL --connect-timeout 10 -Y 1024 \
+    "${RESTY_OPENSSL_URL_BASE}/openssl-${RESTY_OPENSSL_VERSION}.tar.gz" | tar -xz --no-same-owner \
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://raw.githubusercontent.com/openresty/openresty/master/patches/openssl-${RESTY_OPENSSL_PATCH_VERSION}-sess_set_get_cb_yield.patch" | patch -d "${OPENSSL_SOURCE_DIR}" -p1 \
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://openresty.org/download/openresty-${RESTY_VERSION}.tar.gz" | tar -xz --no-same-owner \
+    && curl -fsSL --connect-timeout 10 -Y 1024 \
+        "https://luarocks.org/releases/luarocks-${RESTY_LUAROCKS_VERSION}.tar.gz" | tar -xz --no-same-owner \
     && mkdir -p /usr/lib/openresty/luajit/include/luajit-2.1 \
     && cp "${OPENRESTY_SOURCE_DIR}"/bundle/LuaJIT-*/src/*.h /usr/lib/openresty/luajit/include/luajit-2.1/
 
-# luaossl is a native rock and needs the OpenSSL development files removed from
-# the static runtime image, so build the same patched private OpenSSL here.
+# The runtime omits the OpenSSL headers needed by luaossl.
 WORKDIR ${OPENSSL_SOURCE_DIR}
 RUN ROCKS_BUILD_JOBS="${RESTY_J:-$(nproc)}" \
     && ./config \

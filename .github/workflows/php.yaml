@@ -7,14 +7,11 @@ on:
     branches: [main]
     paths:
       - php/8.5/**
+      - .github/docker-hub.sh
       - .github/workflows/php.yaml
       - .github/workflows/_docker-multiarch.yaml
   workflow_dispatch:
     inputs:
-      php_version:
-        description: Specific PHP 8.5.x version to build (leave blank to resolve latest 8.5.x)
-        type: string
-        required: false
       force_build:
         description: Build even when the Docker Hub image is current
         type: boolean
@@ -23,7 +20,7 @@ on:
 
 env:
   IMAGE_NAME: php
-  PHP_MINOR: "8.5"
+  PHP_MIN_VERSION: 8.5.13
 
 permissions:
   contents: read
@@ -37,97 +34,49 @@ jobs:
     name: Check PHP 8.5 version
     runs-on: ubuntu-26.04
     outputs:
-      php_version: ${{ steps.target.outputs.version }}
+      php_version: ${{ steps.versions.outputs.php_version }}
       should_build: ${{ steps.versions.outputs.should_build }}
 
     steps:
-      - name: Resolve target PHP 8.5 version
-        id: target
-        shell: bash
-        env:
-          INPUT_PHP_VERSION: ${{ inputs.php_version || '' }}
-        run: |
-          set -euo pipefail
-          if [[ -n "${INPUT_PHP_VERSION}" ]]; then
-            if [[ ! "${INPUT_PHP_VERSION}" =~ ^8\.5\.[0-9]+$ ]]; then
-              echo "Invalid PHP 8.5 version: '${INPUT_PHP_VERSION}' (expected 8.5.Z)" >&2
-              exit 1
-            fi
-            target_version="${INPUT_PHP_VERSION}"
-          else
-            target_version="$(
-              curl -fsSL --retry 3 "https://www.php.net/releases/index.php?json&version=8&max=100" \
-                | jq -r 'keys[]' \
-                | grep -P '^8\.5\.\d+$' \
-                | sort -Vu | tail -n 1 || true
-            )"
-            if [[ -z "${target_version}" ]]; then
-              echo "Unable to determine the latest PHP 8.5 version from php.net" >&2
-              exit 1
-            fi
-          fi
-          echo "version=${target_version}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Compare with Docker Hub tags
+      - name: Compare php.net and Docker Hub versions
         id: versions
         shell: bash
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
-          INPUT_PHP_VERSION: ${{ inputs.php_version || '' }}
           FORCE_BUILD: ${{ inputs.force_build || false }}
-          TARGET_VERSION: ${{ steps.target.outputs.version }}
         run: |
           set -euo pipefail
-          if [[ -z "${DOCKERHUB_USERNAME}" ]]; then
-            echo "Repository variable DOCKERHUB_USERNAME is required" >&2
-            exit 1
-          fi
+          : "${DOCKERHUB_USERNAME:?Set DOCKERHUB_USERNAME in repository variables}"
+          source .github/docker-hub.sh
 
-          tags_file="${RUNNER_TEMP}/php-dockerhub-tags"
-          : > "${tags_file}"
-          next_url="https://hub.docker.com/v2/repositories/${DOCKERHUB_USERNAME}/${IMAGE_NAME}/tags?page_size=100"
-          while [[ -n "${next_url}" ]]; do
-            http_code="$(curl -sSL --retry 3 -o "${RUNNER_TEMP}/page.json" -w '%{http_code}' "${next_url}")"
-            if [[ "${http_code}" == "404" ]]; then
-              break
-            elif [[ "${http_code}" != "200" ]]; then
-              echo "Docker Hub API returned HTTP ${http_code}" >&2
-              exit 1
-            fi
-            jq -r '.results[].name' "${RUNNER_TEMP}/page.json" >> "${tags_file}"
-            next_url="$(jq -r '.next // empty' "${RUNNER_TEMP}/page.json")"
-          done
+          php_version=$(
+            curl -fsSL --connect-timeout 10 -m 30 'https://www.php.net/releases/index.php?json&version=8.5' |
+              jq -er '.version' | grep -Ex '8\.5\.[0-9]+'
+          )
+          tags=$(docker_tags "$DOCKERHUB_USERNAME/$IMAGE_NAME")
+          current_version=$(sed -nE '/^8\.5\.[0-9]+$/p' <<< "$tags" | sort -V | tail -1)
 
-          current_version="$(grep -P '^8\.5\.\d+$' "${tags_file}" | sort -Vu | tail -n 1 || true)"
-          current_version="${current_version:-0.0.0}"
-
-          should_build=false
-          if [[ "${FORCE_BUILD}" == "true" || -n "${INPUT_PHP_VERSION}" ]]; then
-            should_build=true
-          elif [[ "$(printf '%s\n%s\n' "${current_version}" "${TARGET_VERSION}" | sort -V | tail -n 1)" != "${current_version}" ]]; then
+          should_build=$FORCE_BUILD
+          if newer "$PHP_MIN_VERSION" "$php_version" || newer "${current_version:-0}" "$php_version"; then
+            should_build=false
+          elif [[ "$php_version" != "$current_version" ]]; then
             should_build=true
           fi
 
           {
-            echo "current_version=${current_version}"
-            echo "should_build=${should_build}"
-          } >> "${GITHUB_OUTPUT}"
+            echo "php_version=$php_version"
+            echo "should_build=$should_build"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Write job summary
-        shell: bash
-        env:
-          CURRENT_VERSION: ${{ steps.versions.outputs.current_version }}
-          TARGET_VERSION: ${{ steps.target.outputs.version }}
-          SHOULD_BUILD: ${{ steps.versions.outputs.should_build }}
-        run: |
-          set -euo pipefail
           {
-            echo "### PHP ${PHP_MINOR} version check"
-            echo
-            echo "| Track | Current | Target | Build |"
+            echo "| Image | Current | Target | Build |"
             echo "| --- | --- | --- | --- |"
-            echo "| php:${PHP_MINOR} | ${CURRENT_VERSION} | ${TARGET_VERSION} | ${SHOULD_BUILD} |"
-          } >> "${GITHUB_STEP_SUMMARY}"
+            echo "| php:8.5 | ${current_version:--} | $php_version | $should_build |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   build:
     name: Build PHP ${{ needs.check.outputs.php_version }}
