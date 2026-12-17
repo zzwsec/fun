@@ -85,6 +85,10 @@ RUN CFLAGS="-O2 -fPIC" \
     && luarocks install lapis \
     && luarocks install lua-resty-mlcache \
     && luarocks install lua-resty-jit-uuid \
+    && luarocks install lua-resty-hmac-ffi \
+    && luarocks install lua-resty-http \
+    && luarocks install net-url \
+    && luarocks install lua-resty-requests \
     && luarocks install luasql-mysql MYSQL_INCDIR=/usr/include/mysql \
     && find "${LUAROCKS_TREE}/lib/lua/5.1" -type f -name '*.so' -exec strip --strip-unneeded '{}' \; \
     && rm -rf \
@@ -102,4 +106,6 @@ ENV RESTY_LUAROCKS_VERSION="${RESTY_LUAROCKS_VERSION}"
 
 COPY --from=rocks-builder /usr/lib/openresty/luajit/ /usr/lib/openresty/luajit/
 
-RUN apk add --no-cache mariadb-connector-c
+RUN apk add --no-cache mariadb-connector-c gettext-envsubst tzdata
+
+ENV LUA_PATH="./?.lua;./?/init.lua;./src/?.lua;./src/?/init.lua;${LUA_PATH}"
